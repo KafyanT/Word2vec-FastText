@@ -65,10 +65,19 @@ print(f'FastText: словарь {len(ft.wv):,} слов')
 
 
 def embed(texts: pl.Series, model, size: int = VEC_SIZE) -> np.ndarray:
-    """Mean pooling. OOV: W2V пропускает, FastText инферирует через сабслова."""
+    """Mean pooling. OOV: W2V пропускает, FastText инферирует через символьные n-граммы.
+
+    Для FastText `token in model.wv` возвращает False для OOV — поэтому guard убран:
+    gensim FastText не бросает KeyError для OOV, а возвращает n-gram вектор.
+    """
+    is_ft = isinstance(model, FastText)
     result = np.zeros((len(texts), size), dtype=np.float32)
     for i, text in enumerate(texts):
-        vecs = [model.wv[t] for t in text.lower().split() if t in model.wv]
+        tokens = text.lower().split()
+        if is_ft:
+            vecs = [model.wv[t] for t in tokens]
+        else:
+            vecs = [model.wv[t] for t in tokens if t in model.wv]
         if vecs:
             result[i] = np.mean(vecs, axis=0)
     return result
@@ -121,29 +130,38 @@ train = train.with_row_index('_row').join(fold_df, on='query_id', how='left')
 
 
 def run_cv(model, model_name: str):
-    """5-фолдовый CV с LogReg на mean-pooled эмбеддингах."""
+    """5-фолдовый CV с LogReg на mean-pooled эмбеддингах.
+
+    Эмбеддинги вычисляются один раз для всего train, затем слайсятся по фолдам
+    (numpy view, без копирования) — пик памяти: один массив 7.8M×100×4 байт (~3.1 ГБ).
+    """
+    print(f'  Вычисляю эмбеддинги train ({train.height:,} строк)...')
+    X_all = embed(make_text(train), model)
+    rows  = train['_row'].to_numpy()
+
     preds_arr = np.zeros(train.height, dtype=np.float64)
     fold_scores = []
 
     for fold in range(N_FOLDS):
-        tr  = train.filter(pl.col('fold').is_null() | (pl.col('fold') != fold))
-        val = train.filter(pl.col('fold') == fold)
+        tr_mask  = (train['fold'].is_null() | (train['fold'] != fold)).to_numpy()
+        val_mask = (train['fold'] == fold).to_numpy()
 
-        X_tr  = embed(make_text(tr),  model)
-        X_val = embed(make_text(val), model)
+        X_tr, y_tr = X_all[tr_mask],  train[TARGET].to_numpy()[tr_mask]
+        X_val       = X_all[val_mask]
 
         lr = LogisticRegression(C=1.0, max_iter=500, solver='saga', random_state=SEED)
-        lr.fit(X_tr, tr[TARGET].to_numpy())
+        lr.fit(X_tr, y_tr)
         assert lr.classes_[1] == 1, f'classes_={lr.classes_}'
 
         val_preds = lr.predict_proba(X_val)[:, 1]
-        preds_arr[val['_row'].to_numpy()] = val_preds
-        del X_tr, X_val; gc.collect()
+        preds_arr[rows[val_mask]] = val_preds
 
-        val_df = val.with_columns(pl.Series('pred', val_preds))
+        val_df = train.filter(pl.col('fold') == fold).with_columns(pl.Series('pred', val_preds))
         score  = compute_ndcg(val_df)
         fold_scores.append(score)
         print(f'  Fold {fold}: NDCG@10 = {score:.4f}')
+
+    del X_all; gc.collect()
 
     # OOF = compute_ndcg на полном train (не среднее фолдов)
     train_pred = train.with_columns(pl.Series('pred', preds_arr))
