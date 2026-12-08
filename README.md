@@ -36,7 +36,7 @@
 
 ## Результаты
 
-> Числа получены запуском `word2vec_fasttext_colab.py` в Google Colab.
+> Числа получены запуском `word2vec_fasttext_colab.py` в Google Colab с `workers=4`. После перезапуска с `workers=1` значения могут незначительно отличиться.
 
 ### Word2Vec + LogReg
 
