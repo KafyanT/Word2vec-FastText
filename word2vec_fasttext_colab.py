@@ -51,7 +51,7 @@ print('\nОбучаю Word2Vec...')
 w2v = Word2Vec(
     corpus_file=CORPUS_FILE,
     vector_size=VEC_SIZE, window=WINDOW, min_count=MIN_COUNT,
-    workers=4, epochs=EPOCHS, seed=SEED,
+    workers=1, epochs=EPOCHS, seed=SEED,
 )
 print(f'Word2Vec: словарь {len(w2v.wv):,} слов')
 
@@ -59,7 +59,7 @@ print('\nОбучаю FastText...')
 ft = FastText(
     corpus_file=CORPUS_FILE,
     vector_size=VEC_SIZE, window=WINDOW, min_count=MIN_COUNT,
-    workers=4, epochs=EPOCHS, seed=SEED,
+    workers=1, epochs=EPOCHS, seed=SEED,
 )
 print(f'FastText: словарь {len(ft.wv):,} слов')
 
