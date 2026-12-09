@@ -63,24 +63,22 @@ ft = FastText(
 )
 print(f'FastText: словарь {len(ft.wv):,} слов')
 
+os.remove(CORPUS_FILE)
+print(f'Корпус удалён: {CORPUS_FILE}')
+
 
 def embed(texts: pl.Series, model, size: int = VEC_SIZE) -> np.ndarray:
-    """Mean pooling. OOV: W2V пропускает, FastText инферирует через символьные n-граммы.
+    """Mean pooling через gensim get_mean_vector.
 
-    Для FastText guard `if t in model.wv` убран: gensim FastText.wv[t]
-    работает для любого токена — in-vocab или OOV — возвращая n-gram вектор.
-    Для Word2Vec guard оставлен: model.wv[t] бросает KeyError для OOV.
+    W2V: OOV токены пропускаются (ignore_missing=True).
+    FastText: OOV инферируется через символьные n-граммы — get_mean_vector
+    использует FastTextKeyedVectors.__getitem__, который не бросает KeyError.
     """
-    is_ft = isinstance(model, FastText)
     result = np.zeros((len(texts), size), dtype=np.float32)
     for i, text in enumerate(texts):
         tokens = text.lower().split()
-        if is_ft:
-            vecs = [model.wv[t] for t in tokens]
-        else:
-            vecs = [model.wv[t] for t in tokens if t in model.wv]
-        if vecs:
-            result[i] = np.mean(vecs, axis=0)
+        if tokens:
+            result[i] = model.wv.get_mean_vector(tokens, ignore_missing=True)
     return result
 
 
@@ -149,7 +147,7 @@ def run_cv(model, model_name: str):
 
         lr = LogisticRegression(C=1.0, max_iter=500, solver='saga', random_state=SEED)
         lr.fit(X_tr, tr[TARGET].to_numpy())
-        assert lr.classes_[1] == 1, f'classes_={lr.classes_}'
+        assert len(lr.classes_) == 2 and lr.classes_[1] == 1, f'classes_={lr.classes_}'
 
         val_preds = lr.predict_proba(X_val)[:, 1]
         preds_arr[val['_row'].to_numpy()] = val_preds
@@ -168,28 +166,13 @@ def run_cv(model, model_name: str):
     return oof, fold_scores
 
 
-print('\n=== Word2Vec + LogReg ===')
-w2v_oof, w2v_folds = run_cv(w2v, 'Word2Vec')
-
-print('\n=== FastText + LogReg ===')
-ft_oof, ft_folds = run_cv(ft, 'FastText')
-
-
-# Сохранение моделей в Drive
-w2v.save(f'{DRIVE}/word2vec_ad_ranking.model')
-ft.save(f'{DRIVE}/fasttext_ad_ranking.model')
-print('\nМодели сохранены в Google Drive:')
-print(f'  {DRIVE}/word2vec_ad_ranking.model')
-print(f'  {DRIVE}/fasttext_ad_ranking.model')
-
-
 def make_submit(model, slug: str):
     X_full = embed(make_text(train), model)
     X_test = embed(make_text(test),  model)
 
     lr = LogisticRegression(C=1.0, max_iter=500, solver='saga', random_state=SEED)
     lr.fit(X_full, train[TARGET].to_numpy())
-    assert lr.classes_[1] == 1
+    assert len(lr.classes_) == 2 and lr.classes_[1] == 1
 
     scores = lr.predict_proba(X_test)[:, 1]
     del X_full, X_test; gc.collect()
@@ -210,5 +193,20 @@ def make_submit(model, slug: str):
     return solution
 
 
+# W2V: CV → submit → освободить память до запуска FT
+w2v.save(f'{DRIVE}/word2vec_ad_ranking.model')
+print(f'Word2Vec сохранён: {DRIVE}/word2vec_ad_ranking.model')
+
+print('\n=== Word2Vec + LogReg ===')
+w2v_oof, w2v_folds = run_cv(w2v, 'Word2Vec')
 sol_w2v = make_submit(w2v, 'word2vec')
-sol_ft  = make_submit(ft,  'fasttext')
+del w2v; gc.collect()
+
+# FT: CV → submit
+ft.save(f'{DRIVE}/fasttext_ad_ranking.model')
+print(f'FastText сохранён: {DRIVE}/fasttext_ad_ranking.model')
+
+print('\n=== FastText + LogReg ===')
+ft_oof, ft_folds = run_cv(ft, 'FastText')
+sol_ft = make_submit(ft, 'fasttext')
+del ft; gc.collect()
