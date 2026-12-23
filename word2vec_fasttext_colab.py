@@ -2,6 +2,7 @@
 # pip install -q pyarrow polars gensim
 
 import gc
+import os
 
 import numpy as np
 import polars as pl
